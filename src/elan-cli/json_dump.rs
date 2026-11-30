@@ -82,7 +82,11 @@ fn mk_toolchain_resolution(
 
 impl StateDump {
     pub fn new(cfg: &Cfg, no_net: bool) -> crate::Result<Self> {
-        let newest = fetch_latest_release_tag("leanprover/elan", no_net, false);
+        let newest = fetch_latest_release_tag(
+            "leanprover/elan",
+            no_net,
+            utils::GithubTokenLookup::EnvOnly,
+        );
         let cwd = &(utils::current_dir()?);
         let active_override = cfg.find_override(cwd)?;
         let default = match cfg.get_default()? {

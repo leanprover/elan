@@ -153,7 +153,7 @@ pub fn resolve_toolchain_desc_ext(
                 &toolchain_url,
                 &format!("repos/{}/contents/lean-toolchain", origin),
                 "application/vnd.github.raw+json",
-                true,
+                utils::GithubTokenLookup::EnvOrGhCli,
             )?;
             resolve_toolchain_desc_ext(
                 cfg,
@@ -171,7 +171,11 @@ pub fn resolve_toolchain_desc_ext(
                         origin
                     )));
                 }
-                utils::fetch_latest_release_tag(origin, no_net, true)
+                utils::fetch_latest_release_tag(
+                    origin,
+                    no_net,
+                    utils::GithubTokenLookup::EnvOrGhCli,
+                )
             };
             match fetch {
                 Ok(release) => Ok(ToolchainDesc::Remote {
