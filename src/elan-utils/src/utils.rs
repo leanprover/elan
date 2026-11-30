@@ -9,7 +9,6 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use url::Url;
 #[cfg(windows)]
@@ -612,7 +611,7 @@ impl GithubTokenSource {
 pub const GITHUB_TOKEN_SOURCE: &str = "github_token_source";
 const GITHUB_TOKEN_SOURCE_ENV: &str = "ELAN_GITHUB_TOKEN_SOURCE";
 
-static GH_CLI_TOKEN_ENABLED: AtomicBool = AtomicBool::new(true);
+static GH_CLI_TOKEN_ENABLED: OnceLock<bool> = OnceLock::new();
 
 /// Parses a value of the `github_token_source` setting, returning whether to ask the GitHub CLI.
 pub fn parse_github_token_source(source: &str) -> Result<bool> {
@@ -629,7 +628,7 @@ pub fn parse_github_token_source(source: &str) -> Result<bool> {
 
 /// Sets whether `github_token` asks the GitHub CLI when `ELAN_GITHUB_TOKEN_SOURCE` is not set.
 pub fn set_gh_cli_token_enabled(enabled: bool) {
-    GH_CLI_TOKEN_ENABLED.store(enabled, Ordering::Relaxed);
+    let _ = GH_CLI_TOKEN_ENABLED.set(enabled);
 }
 
 fn gh_cli_token() -> Option<String> {
@@ -660,7 +659,7 @@ pub fn github_token(lookup: GithubTokenLookup) -> Option<(String, GithubTokenSou
     let enabled = env::var(GITHUB_TOKEN_SOURCE_ENV)
         .ok()
         .and_then(|source| parse_github_token_source(&source).ok())
-        .unwrap_or_else(|| GH_CLI_TOKEN_ENABLED.load(Ordering::Relaxed));
+        .unwrap_or_else(|| GH_CLI_TOKEN_ENABLED.get().copied().unwrap_or(true));
     if lookup == GithubTokenLookup::EnvOnly || !enabled {
         return None;
     }
