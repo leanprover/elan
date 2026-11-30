@@ -76,6 +76,9 @@ pub struct Settings {
     pub default_toolchain: Option<String>,
     pub overrides: BTreeMap<String, ToolchainDesc>,
     pub telemetry: TelemetryMode,
+    /// Where to look for a GitHub access token apart from the environment: `gh` (the default) or
+    /// `none`.
+    pub github_token_source: Option<String>,
 }
 
 impl Default for Settings {
@@ -85,6 +88,7 @@ impl Default for Settings {
             default_toolchain: None,
             overrides: BTreeMap::new(),
             telemetry: TelemetryMode::Off,
+            github_token_source: None,
         }
     }
 }
@@ -151,6 +155,11 @@ impl Settings {
             } else {
                 TelemetryMode::Off
             },
+            github_token_source: get_opt_string(
+                &mut table,
+                utils::GITHUB_TOKEN_SOURCE,
+                path,
+            )?,
         })
     }
     pub fn to_toml(self) -> toml::value::Table {
@@ -167,6 +176,10 @@ impl Settings {
 
         let telemetry = self.telemetry == TelemetryMode::On;
         result.insert("telemetry".to_owned(), toml::Value::Boolean(telemetry));
+
+        if let Some(v) = self.github_token_source {
+            result.insert(utils::GITHUB_TOKEN_SOURCE.to_owned(), toml::Value::String(v));
+        }
 
         result
     }

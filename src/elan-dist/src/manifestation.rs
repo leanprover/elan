@@ -124,6 +124,7 @@ impl Manifestation {
                 &url,
                 &format!("repos/{}/releases/tags/{}", origin, release),
                 "application/vnd.github+json",
+                true,
             )?;
             if from_api {
                 let release = json::parse(&body)
@@ -134,7 +135,7 @@ impl Manifestation {
                     .find(|(name, _)| name.contains(&name_substring))
                     .ok_or_else(no_package)?;
                 // `github_token` cannot fail after `fetch_github` used the API
-                let token = github_token().unwrap_or_default();
+                let token = github_token(true).map(|(token, _)| token).unwrap_or_default();
                 (
                     url.to_owned(),
                     github_api_headers(&token, "application/octet-stream"),

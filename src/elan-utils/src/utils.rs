@@ -8,7 +8,9 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use url::Url;
 #[cfg(windows)]
 use winreg;
@@ -580,12 +582,84 @@ fn fetch_url_with_headers(url: &str, headers: &[String]) -> Result<(u32, String)
         .map(|s| (code, s.to_owned()))
 }
 
-/// Returns the GitHub access token from the environment, if any.
-pub fn github_token() -> Option<String> {
-    ["GH_TOKEN", "GITHUB_TOKEN"]
+/// Where `github_token` found the token.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum GithubTokenSource {
+    Env,
+    GhCli,
+}
+
+impl GithubTokenSource {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Env => "in `GH_TOKEN`/`GITHUB_TOKEN`",
+            Self::GhCli => "from `gh auth token`",
+        }
+    }
+}
+
+/// The name of the environment variable and setting that select where to look for a GitHub
+/// access token apart from the environment.
+pub const GITHUB_TOKEN_SOURCE: &str = "github_token_source";
+const GITHUB_TOKEN_SOURCE_ENV: &str = "ELAN_GITHUB_TOKEN_SOURCE";
+
+static GH_CLI_TOKEN_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Parses a value of the `github_token_source` setting, returning whether to ask the GitHub CLI.
+pub fn parse_github_token_source(source: &str) -> Result<bool> {
+    match source {
+        "gh" => Ok(true),
+        "none" => Ok(false),
+        _ => Err(format!(
+            "invalid value '{}' for `{}`, expected 'gh' or 'none'",
+            source, GITHUB_TOKEN_SOURCE
+        )
+        .into()),
+    }
+}
+
+/// Sets whether `github_token` asks the GitHub CLI when `ELAN_GITHUB_TOKEN_SOURCE` is not set.
+pub fn set_gh_cli_token_enabled(enabled: bool) {
+    GH_CLI_TOKEN_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+fn gh_cli_token() -> Option<String> {
+    let output = Command::new("gh")
+        .args(["auth", "token", "--hostname", "github.com"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!token.is_empty()).then_some(token)
+}
+
+/// Returns the GitHub access token from the environment or else, if `ask_gh_cli` is set and it
+/// is not disabled, from the GitHub CLI, if any.
+pub fn github_token(ask_gh_cli: bool) -> Option<(String, GithubTokenSource)> {
+    static GH_CLI_TOKEN: OnceLock<Option<String>> = OnceLock::new();
+
+    let env_token = ["GH_TOKEN", "GITHUB_TOKEN"]
         .iter()
         .filter_map(|var| env::var(var).ok())
-        .find(|token| !token.is_empty())
+        .find(|token| !token.is_empty());
+    if let Some(token) = env_token {
+        return Some((token, GithubTokenSource::Env));
+    }
+    let enabled = env::var(GITHUB_TOKEN_SOURCE_ENV)
+        .ok()
+        .and_then(|source| parse_github_token_source(&source).ok())
+        .unwrap_or_else(|| GH_CLI_TOKEN_ENABLED.load(Ordering::Relaxed));
+    if !ask_gh_cli || !enabled {
+        return None;
+    }
+    GH_CLI_TOKEN
+        .get_or_init(gh_cli_token)
+        .clone()
+        .map(|token| (token, GithubTokenSource::GhCli))
 }
 
 /// Returns the headers for an authenticated GitHub API request for the given media type.
@@ -599,12 +673,18 @@ pub fn github_api_headers(token: &str, accept: &str) -> Vec<String> {
 }
 
 /// Fetches the equivalent `api_path` from the GitHub API if an access token is available, and
-/// otherwise, or if that fails, `url` from GitHub without authentication.
+/// otherwise, or if that fails, `url` from GitHub without authentication. See `github_token` for
+/// `ask_gh_cli`.
 ///
 /// Returns the response body and whether it came from the API.
-pub fn fetch_github(url: &str, api_path: &str, api_accept: &str) -> Result<(String, bool)> {
+pub fn fetch_github(
+    url: &str,
+    api_path: &str,
+    api_accept: &str,
+    ask_gh_cli: bool,
+) -> Result<(String, bool)> {
     let mut api_status = None;
-    if let Some(token) = github_token() {
+    if let Some((token, source)) = github_token(ask_gh_cli) {
         let api_url = format!("https://api.github.com/{}", api_path);
         let (code, body) =
             fetch_url_with_headers(&api_url, &github_api_headers(&token, api_accept))?;
@@ -612,24 +692,25 @@ pub fn fetch_github(url: &str, api_path: &str, api_accept: &str) -> Result<(Stri
             return Ok((body, true));
         }
         // The token may be stale or not cover this repository, which may still be public
-        api_status = Some(code);
+        api_status = Some((code, source.describe()));
     }
     let (code, body) = fetch_url_with_headers(url, &[])?;
     match (code, api_status) {
         // GitHub also reports private repositories as not found
-        (404, None) => Err(format!(
-            "{} not found; if it is in a private repository, set `GH_TOKEN` to a GitHub access token that can read it",
+        (404, None) if ask_gh_cli => Err(format!(
+            "{} not found; if it is in a private repository, log in using `gh auth login` or set `GH_TOKEN` to a GitHub access token that can read it",
             url
         )
         .into()),
-        (404, Some(401)) => Err(format!(
-            "{} not found, and the GitHub access token in `GH_TOKEN`/`GITHUB_TOKEN` was rejected",
-            url
+        (404, None) => Err(format!("{} not found", url).into()),
+        (404, Some((401, source))) => Err(format!(
+            "{} not found, and the GitHub access token {} was rejected",
+            url, source
         )
         .into()),
-        (404, Some(_)) => Err(format!(
-            "{} not found, also when using the GitHub access token in `GH_TOKEN`/`GITHUB_TOKEN`",
-            url
+        (404, Some((_, source))) => Err(format!(
+            "{} not found, also when using the GitHub access token {}",
+            url, source
         )
         .into()),
         (400.., _) => Err(format!("failed to fetch {}: HTTP status {}", url, code).into()),
@@ -638,7 +719,11 @@ pub fn fetch_github(url: &str, api_path: &str, api_accept: &str) -> Result<(Stri
 }
 
 // without a token, fetch from HTML page instead of Github API to avoid rate limit
-pub fn fetch_latest_release_tag(repo_slug: &str, no_net: bool) -> Result<String> {
+pub fn fetch_latest_release_tag(
+    repo_slug: &str,
+    no_net: bool,
+    ask_gh_cli: bool,
+) -> Result<String> {
     use regex::Regex;
 
     if no_net {
@@ -649,6 +734,7 @@ pub fn fetch_latest_release_tag(repo_slug: &str, no_net: bool) -> Result<String>
         &latest_url,
         &format!("repos/{}/releases/latest", repo_slug),
         "application/vnd.github+json",
+        ask_gh_cli,
     )?;
     if from_api {
         let release = json::parse(&body).chain_err(|| "failed to parse latest release data")?;
