@@ -8,7 +8,9 @@ use crate::errors::*;
 use crate::notifications::*;
 use crate::prefix::InstallPrefix;
 use crate::temp;
-use elan_utils::utils::{fetch_github, fetch_url, github_api_headers, github_token};
+use elan_utils::utils::{
+    fetch_github, fetch_url, github_api_headers, github_token, GithubTokenLookup,
+};
 use elan_utils::{raw::read_file, utils};
 use fslock::LockFile;
 
@@ -124,6 +126,7 @@ impl Manifestation {
                 &url,
                 &format!("repos/{}/releases/tags/{}", origin, release),
                 "application/vnd.github+json",
+                GithubTokenLookup::EnvOrGhCli,
             )?;
             if from_api {
                 let release = json::parse(&body)
@@ -134,7 +137,8 @@ impl Manifestation {
                     .find(|(name, _)| name.contains(&name_substring))
                     .ok_or_else(no_package)?;
                 // `github_token` cannot fail after `fetch_github` used the API
-                let token = github_token().unwrap_or_default();
+                let token = github_token(GithubTokenLookup::EnvOrGhCli)
+                    .map(|(token, _)| token).unwrap_or_default();
                 (
                     url.to_owned(),
                     github_api_headers(&token, "application/octet-stream"),

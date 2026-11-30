@@ -75,7 +75,14 @@ impl Cfg {
 
         utils::ensure_dir_exists("home", &elan_dir, &|n| notify_handler(n.into()))?;
 
-        let settings_file = SettingsFile::new(elan_dir.join("settings.toml"));
+        let settings_path = elan_dir.join("settings.toml");
+        let settings_file = SettingsFile::new(settings_path.clone());
+        // `with` would create a missing settings file
+        if utils::is_file(&settings_path) {
+            if let Some(source) = settings_file.with(|s| Ok(s.github_token_source.clone()))? {
+                utils::set_gh_cli_token_enabled(utils::parse_github_token_source(&source)?);
+            }
+        }
 
         let toolchains_dir = elan_dir.join("toolchains");
 

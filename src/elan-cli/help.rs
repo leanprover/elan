@@ -40,10 +40,14 @@ pub static TOOLCHAIN_HELP: &str = r"DISCUSSION:
     the toolchain is downloaded from the archive for that date.
     'origin' can be used to refer to custom forks of Lean on Github;
     the default is 'leanprover/lean4'. For nightly versions, '-nightly'
-    is appended to the value of 'origin'. If the environment variable
-    'GH_TOKEN' (or 'GITHUB_TOKEN') is set to a GitHub access token, it
-    is used for accessing such forks, which is required for forks in
-    private repositories.
+    is appended to the value of 'origin'. Such forks are accessed
+    using a GitHub access token if one is available, which is required
+    for forks in private repositories. The token is taken from the
+    environment variable 'GH_TOKEN' (or 'GITHUB_TOKEN') or else from
+    the GitHub CLI ('gh auth token') if it is installed and logged in.
+    To never ask the GitHub CLI, set 'github_token_source' to 'none'
+    in elan's 'settings.toml' or 'ELAN_GITHUB_TOKEN_SOURCE=none' in
+    the environment.
 
     elan can also manage symlinked local toolchain builds, which are
     often used to for developing Lean itself. For more information see

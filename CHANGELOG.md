@@ -1,6 +1,10 @@
+# Unreleased
+
+- Use the GitHub CLI's token (`gh auth token`) for origins other than `leanprover/lean4` when `GH_TOKEN`/`GITHUB_TOKEN` is not set, so that toolchains from private repositories also install from editors. Disable with `github_token_source = "none"` in `~/.elan/settings.toml` or `ELAN_GITHUB_TOKEN_SOURCE=none`.
+
 # 4.4.0 - 2026-11-18
 
-- Use the GitHub access token in the environment variable `GH_TOKEN` or `GITHUB_TOKEN`, if set, to look up and download toolchains from origins other than `leanprover/lean4` via the GitHub API instead of scraping unauthenticated GitHub pages, which are rate-limited (#84). As one consequence, toolchains can now be installed from private repositories, such as `myorg/lean4-private:v4.0.0`. If the token does not work for an origin, elan falls back to the unauthenticated lookup. Without a token, a release that cannot be found is now reported as such, with a hint about `GH_TOKEN`, instead of claiming that no binary package was provided.
+- Use the GitHub access token in `GH_TOKEN` or `GITHUB_TOKEN`, if set, for origins other than `leanprover/lean4`. This avoids the rate limits on unauthenticated requests (#84) and enables toolchains from private repositories, such as `myorg/lean4-private:v4.0.0`.
 
 # 4.3.0 - 2026-11-17
 
