@@ -4,6 +4,9 @@
 
 use crate::errors::*;
 use regex::{Captures, Regex};
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::{env, fs, path::Path};
 use url::Url;
 
@@ -297,6 +300,34 @@ fn rewrite_urls_with_config(url: &str, config: &DownloaderConfig) -> Result<Vec<
     Ok(allowed)
 }
 
+/// Reads and parses the downloader config at `config_path`, caching the result keyed by path.
+///
+/// Reading the file and compiling its regexes on every download/metadata fetch would add
+/// noticeable overhead, so the parsed config is memoized for the lifetime of the process. A given
+/// path is only read once; elan is short-lived, so the config file is not expected to change
+/// underneath a running invocation.
+fn load_config(config_path: &OsStr) -> Result<Arc<DownloaderConfig>> {
+    static CACHE: OnceLock<Mutex<HashMap<OsString, Arc<DownloaderConfig>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+    if let Some(config) = cache.lock().unwrap().get(config_path) {
+        return Ok(Arc::clone(config));
+    }
+
+    let contents = fs::read_to_string(config_path).chain_err(|| {
+        format!(
+            "failed to read downloader config from {}",
+            Path::new(config_path).display()
+        )
+    })?;
+    let config = Arc::new(parse_downloader_config(&contents)?);
+    cache
+        .lock()
+        .unwrap()
+        .insert(config_path.to_owned(), Arc::clone(&config));
+    Ok(config)
+}
+
 pub(crate) fn rewrite_urls(url: &str) -> Result<(Vec<String>, Option<String>)> {
     let Some(config_path) = env::var_os("ELAN_DOWNLOADER_CONFIG") else {
         return Ok((vec![url.to_owned()], None));
@@ -304,16 +335,10 @@ pub(crate) fn rewrite_urls(url: &str) -> Result<(Vec<String>, Option<String>)> {
     if config_path.is_empty() {
         return Ok((vec![url.to_owned()], None));
     }
-    let config = fs::read_to_string(&config_path).chain_err(|| {
-        format!(
-            "failed to read downloader config from {}",
-            Path::new(&config_path).display()
-        )
-    })?;
-    let config = parse_downloader_config(&config)?;
+    let config = load_config(&config_path)?;
     let candidates = rewrite_urls_with_config(url, &config)?;
     if candidates.is_empty() {
-        Ok((Vec::new(), config.all_blocked_message))
+        Ok((Vec::new(), config.all_blocked_message.clone()))
     } else {
         Ok((candidates, None))
     }
@@ -322,6 +347,28 @@ pub(crate) fn rewrite_urls(url: &str) -> Result<(Vec<String>, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_config_caches_parsed_config_by_path() {
+        let path = env::temp_dir().join(format!(
+            "elan-downloader-{}.cfg",
+            crate::raw::random_string(12)
+        ));
+        fs::write(&path, "rewrite (github\\.com)/(.*) mirror.example/$2\n").unwrap();
+        let os_path = path.as_os_str();
+
+        let first = load_config(os_path).unwrap();
+        let second = load_config(os_path).unwrap();
+        // A cache hit returns the same allocation rather than re-reading and re-compiling.
+        assert!(Arc::ptr_eq(&first, &second));
+
+        // A later change to the file is intentionally not observed within a process run.
+        fs::write(&path, "block *\n").unwrap();
+        let third = load_config(os_path).unwrap();
+        assert!(Arc::ptr_eq(&first, &third));
+
+        let _ = fs::remove_file(&path);
+    }
 
     #[test]
     fn rewrites_bazel_style_downloader_config() {
