@@ -159,7 +159,7 @@ pub fn download_file_with_headers(
             }
         }
     }
-    Err(last_error.expect("rewrite_urls always returns at least one URL"))
+    Err(last_error.expect("at least one download attempt should have failed"))
 }
 
 pub fn download_file_with_resume(
