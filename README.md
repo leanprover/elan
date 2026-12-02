@@ -48,6 +48,28 @@ Alternatively, on **any supported platform**: Grab the [latest release](https://
 
 The installation will tell you where it will install elan to (`~/.elan` by default), and also ask you about editing your shell config to extend `PATH`. elan can be uninstalled via `elan self uninstall`, which should revert these changes.
 
+## Network mirrors
+
+Set `ELAN_DOWNLOADER_CONFIG` to a file using Bazel's downloader config format:
+
+```text
+rewrite (release\.lean-lang\.org)(.*) https://mirror.example/lean$2
+rewrite (github\.com)(.*) https://mirror.example/github$2
+rewrite (api\.github\.com)(.*) https://mirror.example/github-api$2
+rewrite (raw\.githubusercontent\.com)(.*) https://mirror.example/github-raw$2
+block *
+allow mirror.example
+all_blocked_message Configure access to the company mirror.
+```
+
+Rules use `rewrite PATTERN REPLACEMENT`, `allow HOST`, `block HOST`, and the optional
+`all_blocked_message MESSAGE`. Rewrites match the complete URL after its scheme, and `$1`,
+`$2`, ... in the replacement refer to capture groups. Bazel's `${N}`,
+`urlencode($N)`, `${urlencode($N)}`, and backslash escape forms are supported. Every matching
+rewrite produces a candidate, and Elan tries them in config order. `allow` takes precedence over
+`block`. A host match includes its subdomains; `block *` blocks every host not explicitly allowed.
+Rewrites are applied before host checks and also cover URLs supplied by release metadata.
+
 ## NixOS
 
 The toolchains downloaded by elan require some patching on NixOS, which is done automatically by the version available in Nixpkgs.

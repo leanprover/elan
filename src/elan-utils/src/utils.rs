@@ -137,7 +137,29 @@ pub fn download_file_with_headers(
     path: &Path,
     notify_handler: &dyn Fn(Notification<'_>),
 ) -> Result<()> {
-    download_file_with_resume(url, headers, path, false, notify_handler)
+    let (urls, all_blocked_message) = parse_urls(url.as_str())?;
+    if urls.is_empty() {
+        let mut message = "all URLs are blocked by downloader config".to_owned();
+        if let Some(detail) = all_blocked_message {
+            message.push_str(": ");
+            message.push_str(&detail);
+        }
+        return Err(message.into());
+    }
+    let mut urls = urls.into_iter().peekable();
+    let mut last_error = None;
+    while let Some(url) = urls.next() {
+        match download_file_with_resume(&url, headers, path, false, notify_handler) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                if urls.peek().is_some() {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    }
+    Err(last_error.expect("rewrite_urls always returns at least one URL"))
 }
 
 pub fn download_file_with_resume(
@@ -255,6 +277,15 @@ fn download_file_(
 
 pub fn parse_url(url: &str) -> Result<Url> {
     Url::parse(url).chain_err(|| format!("failed to parse url: {}", url))
+}
+
+fn parse_urls(url: &str) -> Result<(Vec<Url>, Option<String>)> {
+    let (candidates, all_blocked_message) = crate::downloader_config::rewrite_urls(url)?;
+    let urls = candidates
+        .into_iter()
+        .map(|url| Url::parse(&url).chain_err(|| format!("failed to parse url: {}", url)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok((urls, all_blocked_message))
 }
 
 pub fn cmd_status(name: &'static str, cmd: &mut Command) -> Result<()> {
@@ -549,6 +580,33 @@ pub fn fetch_url(url: &str) -> Result<String> {
 
 /// Fetches `url`, returning the HTTP status code and the response body.
 fn fetch_url_with_headers(url: &str, headers: &[String]) -> Result<(u32, String)> {
+    let (candidates, all_blocked_message) = crate::downloader_config::rewrite_urls(url)?;
+    if candidates.is_empty() {
+        let mut message = "all URLs are blocked by downloader config".to_owned();
+        if let Some(detail) = all_blocked_message {
+            message.push_str(": ");
+            message.push_str(&detail);
+        }
+        return Err(message.into());
+    }
+    let mut urls = candidates.into_iter();
+    let mut last_error = None;
+    let mut last_response = None;
+    while let Some(url) = urls.next() {
+        match fetch_url_with_headers_once(&url, headers) {
+            Ok((status, body)) if status < 400 => return Ok((status, body)),
+            Ok(response) => last_response = Some(response),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    if let Some(response) = last_response {
+        Ok(response)
+    } else {
+        Err(last_error.expect("rewrite_urls always returns at least one URL"))
+    }
+}
+
+fn fetch_url_with_headers_once(url: &str, headers: &[String]) -> Result<(u32, String)> {
     let mut data = Vec::new();
     let code = ::download::curl::EASY.with::<_, Result<u32>>(|handle| {
         let mut handle = handle.borrow_mut();
@@ -557,11 +615,17 @@ fn fetch_url_with_headers(url: &str, headers: &[String]) -> Result<(u32, String)
             handle.proxy(&proxy).chain_err(|| "failed to set proxy")?;
         }
 
-        handle.url(url).unwrap();
+        handle
+            .url(url)
+            .chain_err(|| format!("failed to set download URL: {}", url))?;
         ::download::curl::set_headers(&mut handle, headers)?;
-        handle.follow_location(true).unwrap();
+        handle
+            .follow_location(true)
+            .chain_err(|| "failed to enable redirects")?;
         // request transparent compression; the release index in particular is ~25x smaller gzipped
-        handle.accept_encoding("").unwrap();
+        handle
+            .accept_encoding("")
+            .chain_err(|| "failed to enable transparent compression")?;
         {
             let mut transfer = handle.transfer();
             transfer
@@ -569,7 +633,7 @@ fn fetch_url_with_headers(url: &str, headers: &[String]) -> Result<(u32, String)
                     data.extend_from_slice(new_data);
                     Ok(new_data.len())
                 })
-                .unwrap();
+                .chain_err(|| "failed to set download response handler")?;
             transfer.perform().chain_err(|| "error during download")?;
         }
         handle

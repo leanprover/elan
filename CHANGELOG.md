@@ -1,3 +1,8 @@
+# Unreleased
+
+- Allow download URLs to be rewritten and host-filtered through a Bazel-style downloader
+  configuration file selected by `ELAN_DOWNLOADER_CONFIG`.
+
 # 4.5.0 - 2026-11-30
 
 - Use the GitHub CLI's token (`gh auth token`) for origins other than `leanprover/lean4` when `GH_TOKEN`/`GITHUB_TOKEN` is not set, so that toolchains from private repositories also install from editors. Disable with `github_token_source = "none"` in `~/.elan/settings.toml` or `ELAN_GITHUB_TOKEN_SOURCE=none`.
