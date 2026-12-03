@@ -165,7 +165,7 @@ pub static COMPLETIONS_HELP: &str = r"DISCUSSION:
     Fish completion files are commonly stored in
     `$HOME/.config/fish/completions`. Run the command:
 
-        $ elan completions fish > ~/.config/fish/completions/elan.fish
+        $ echo 'elan completions fish | source' > ~/.config/fish/completions/elan.fish
 
     This installs the completion script. You may have to log out and
     log back in to your shell session for the changes to take effect.
