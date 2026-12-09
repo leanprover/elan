@@ -100,7 +100,7 @@ main() {
     case "$_arch" in
         *windows*)
             ensure curl -sSfL "$ELAN_UPDATE_ROOT/latest/download/elan-$_arch.zip" > "$_dir/elan-init.zip"
-            # Some Git for Windows versions ship no `unzip`. PowerShell then unpacks the archive.
+            # Some Git for Windows versions don't ship `unzip`. PowerShell then unpacks the archive.
             if check_cmd unzip; then
                 (cd "$_dir"; ensure unzip elan-init.zip; ignore rm elan-init.zip)
             else
