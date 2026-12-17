@@ -1,3 +1,7 @@
+# Unreleased
+
+- Fix concurrent elan invocations failing with `missing key: 'version'` while `settings.toml` is being written, and concurrent `elan override set` changes overwriting each other (#225).
+
 # 4.5.0 - 2026-11-30
 
 - Use the GitHub CLI's token (`gh auth token`) for origins other than `leanprover/lean4` when `GH_TOKEN`/`GITHUB_TOKEN` is not set, so that toolchains from private repositories also install from editors. Disable with `github_token_source = "none"` in `~/.elan/settings.toml` or `ELAN_GITHUB_TOKEN_SOURCE=none`.
